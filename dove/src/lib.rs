@@ -1,0 +1,11 @@
+pub mod activation;
+pub mod ai;
+pub mod commands;
+pub mod config;
+pub mod conversation;
+pub mod db;
+pub mod discord;
+pub mod error;
+pub mod memory;
+pub mod permissions;
+pub mod prompt;
