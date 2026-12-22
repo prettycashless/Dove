@@ -1,4 +1,8 @@
-use dove::activation::{classify_activation, ActivationDecision, ActivationInput};
+use async_trait::async_trait;
+use dove::activation::{
+    classify_activation, classify_activation_with_ai, ActivationDecision, ActivationInput,
+};
+use dove::ai::AiProvider;
 use dove::config::Config;
 use dove::conversation::ConversationManager;
 use dove::db::init_pool;
@@ -6,12 +10,27 @@ use dove::error::DoveError;
 use dove::memory::models::{MemoryTable, PrivacyLevel, RetrievalContext};
 use dove::memory::MemoryManager;
 use dove::permissions::{ChannelMode, ChannelSetting, PermissionLevel, PermissionManager};
-use dove::prompt::{assemble_messages, PromptContext};
+use dove::prompt::{assemble_messages, ChatMessage, PromptContext};
 use sqlx::Row;
 
 const CASH_ID: &str = "1527791634119524462";
 const OTHER_USER: &str = "999999999999999999";
 const MAKER_USER: &str = "111111111111111111";
+
+/// Scripted AI provider: returns a fixed answer, or an error when `answer` is None.
+struct MockAi {
+    answer: Option<String>,
+}
+
+#[async_trait]
+impl AiProvider for MockAi {
+    async fn complete(&self, _messages: &[ChatMessage]) -> dove::error::Result<String> {
+        match &self.answer {
+            Some(answer) => Ok(answer.clone()),
+            None => Err(DoveError::AiProvider("scripted failure".to_string())),
+        }
+    }
+}
 
 async fn setup() -> (Config, MemoryManager, PermissionManager, ConversationManager) {
     let config = Config::for_tests("sqlite::memory:");
@@ -22,78 +41,102 @@ async fn setup() -> (Config, MemoryManager, PermissionManager, ConversationManag
     (config, memory, perms, convs)
 }
 
-#[test]
-fn activation_distinguishes_addressing_from_mentioning() {
-    let cases = [
-        ("Hey Dove", false, false, false, true),
-        ("Dove, what do you think?", false, false, false, true),
-        ("What do you think, Dove?", false, false, false, true),
-        ("Let me introduce you to Dove.", false, false, false, true),
-        ("I built a bot called Dove", false, false, false, false),
-        ("Dove is a neat project name", false, false, false, false),
-        ("I said \"hey dove\" yesterday", false, false, false, false),
-        ("random chat message", true, false, false, true),
-        ("following up", false, true, false, true),
-    ];
-
-    for (content, mentioned, reply, active, should_respond) in cases {
-        let decision = classify_activation(&ActivationInput {
-            content,
-            bot_name: "Dove",
-            is_mentioned: mentioned,
-            is_direct_reply_to_bot: reply,
-            is_dm: false,
-            is_channel_active: active,
-        });
-        assert_eq!(
-            matches!(decision, ActivationDecision::Respond { .. }),
-            should_respond,
-            "unexpected decision for '{content}': {decision:?}"
-        );
+fn activation_input(content: &'static str, active: bool) -> ActivationInput<'static> {
+    ActivationInput {
+        content,
+        author_name: "Cash",
+        bot_name: "Dove",
+        is_mentioned: false,
+        is_direct_reply_to_bot: false,
+        is_dm: false,
+        is_channel_active: active,
     }
 }
 
 #[test]
-fn deactivation_respects_context_and_ignores_meta_discussion() {
-    for closing in [
-        "Enough.",
-        "Alright, thanks.",
-        "That was all.",
-        "See you later.",
-        "We're done for now.",
-    ] {
-        let d = classify_activation(&ActivationInput {
-            content: closing,
-            bot_name: "Dove",
-            is_mentioned: false,
-            is_direct_reply_to_bot: false,
-            is_dm: false,
-            is_channel_active: true,
-        });
-        assert!(
-            matches!(d, ActivationDecision::Deactivate { .. }),
-            "expected deactivate for '{closing}', got {d:?}"
-        );
-    }
+fn structural_fallback_uses_platform_signals_only() {
+    assert!(matches!(
+        classify_activation(&activation_input("", false)),
+        ActivationDecision::StaySilent { .. }
+    ));
+    assert!(matches!(
+        classify_activation(&activation_input("random chat message", false)),
+        ActivationDecision::StaySilent { .. }
+    ));
+    assert!(matches!(
+        classify_activation(&activation_input("following up", true)),
+        ActivationDecision::Respond { .. }
+    ));
 
-    for meta in [
-        "What does 'see you later' mean?",
-        "If I say 'enough.' do you stop?",
-        "Let's use the phrase 'that was all' as an example.",
-    ] {
-        let d = classify_activation(&ActivationInput {
-            content: meta,
-            bot_name: "Dove",
-            is_mentioned: false,
-            is_direct_reply_to_bot: false,
-            is_dm: false,
-            is_channel_active: true,
-        });
-        assert!(
-            matches!(d, ActivationDecision::Respond { .. }),
-            "expected meta discussion '{meta}' NOT to deactivate, got {d:?}"
-        );
-    }
+    let mut mentioned = activation_input("random chat message", false);
+    mentioned.is_mentioned = true;
+    assert!(matches!(
+        classify_activation(&mentioned),
+        ActivationDecision::Respond { .. }
+    ));
+
+    let mut dm = activation_input("random chat message", false);
+    dm.is_dm = true;
+    assert!(matches!(
+        classify_activation(&dm),
+        ActivationDecision::Respond { .. }
+    ));
+}
+
+#[tokio::test]
+async fn model_decides_activation_and_deactivation() {
+    let respond = MockAi {
+        answer: Some("RESPOND".to_string()),
+    };
+    assert!(matches!(
+        classify_activation_with_ai(
+            &respond,
+            &activation_input("what do you think about this?", false),
+            &[]
+        )
+        .await,
+        ActivationDecision::Respond { .. }
+    ));
+
+    let silent = MockAi {
+        answer: Some("SILENT".to_string()),
+    };
+    assert!(matches!(
+        classify_activation_with_ai(
+            &silent,
+            &activation_input("I built a bot called Dove", false),
+            &[]
+        )
+        .await,
+        ActivationDecision::StaySilent { .. }
+    ));
+
+    let deactivate = MockAi {
+        answer: Some("DEACTIVATE".to_string()),
+    };
+    assert!(matches!(
+        classify_activation_with_ai(&deactivate, &activation_input("see you later", true), &[]).await,
+        ActivationDecision::Deactivate { .. }
+    ));
+    // Deactivation is ignored when the channel was never active.
+    assert!(matches!(
+        classify_activation_with_ai(&deactivate, &activation_input("see you later", false), &[]).await,
+        ActivationDecision::StaySilent { .. }
+    ));
+
+    // Unparseable answers and provider failures fall back to structural behavior.
+    let garbage = MockAi {
+        answer: Some("no idea".to_string()),
+    };
+    assert!(matches!(
+        classify_activation_with_ai(&garbage, &activation_input("hello there", true), &[]).await,
+        ActivationDecision::Respond { .. }
+    ));
+    let failing = MockAi { answer: None };
+    assert!(matches!(
+        classify_activation_with_ai(&failing, &activation_input("hello there", false), &[]).await,
+        ActivationDecision::StaySilent { .. }
+    ));
 }
 
 #[tokio::test]

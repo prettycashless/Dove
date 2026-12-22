@@ -1,4 +1,4 @@
-use crate::activation::{classify_activation, ActivationDecision, ActivationInput};
+use crate::activation::{classify_activation_with_ai, ActivationDecision, ActivationInput};
 use crate::ai::AiProvider;
 use crate::config::Config;
 use crate::conversation::ConversationManager;
@@ -92,15 +92,24 @@ impl EventHandler for DoveHandler {
             }
         };
 
-        // Hybrid activation / deactivation decision
-        let decision = classify_activation(&ActivationInput {
+        // Activation / deactivation decision: the model decides what counts as addressing her.
+        let activation_input = ActivationInput {
             content: &msg.content,
+            author_name: &user_name,
             bot_name: &self.config.bot_name,
             is_mentioned,
             is_direct_reply_to_bot,
             is_dm,
             is_channel_active: state.is_active,
-        });
+        };
+        let recent_for_activation = self
+            .conversations
+            .recent_messages(&channel_id, 10)
+            .await
+            .unwrap_or_default();
+        let decision =
+            classify_activation_with_ai(self.ai.as_ref(), &activation_input, &recent_for_activation)
+                .await;
 
         match decision {
             ActivationDecision::StaySilent { .. } => return,

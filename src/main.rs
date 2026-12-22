@@ -1,4 +1,6 @@
-use dove::activation::{classify_activation, ActivationDecision, ActivationInput};
+use dove::activation::{
+    classify_activation, classify_activation_with_ai, ActivationDecision, ActivationInput,
+};
 use dove::ai::openai_compat::OpenAiCompatClient;
 use dove::ai::AiProvider;
 use dove::config::Config;
@@ -134,14 +136,23 @@ async fn run_dev_mode(
         }
 
         let state = conversations.get_state(channel_id).await?;
-        let decision = classify_activation(&ActivationInput {
+        let activation_input = ActivationInput {
             content: input,
+            author_name: &config.creator_name,
             bot_name: &config.bot_name,
             is_mentioned: false,
             is_direct_reply_to_bot: false,
             is_dm: false,
             is_channel_active: state.is_active,
-        });
+        };
+        let recent_for_activation = conversations.recent_messages(channel_id, 10).await?;
+        let decision = match &ai {
+            Some(client) => {
+                classify_activation_with_ai(client.as_ref(), &activation_input, &recent_for_activation)
+                    .await
+            }
+            None => classify_activation(&activation_input),
+        };
 
         match decision {
             ActivationDecision::StaySilent { reason } => {

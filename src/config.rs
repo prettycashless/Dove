@@ -30,7 +30,6 @@ pub struct Config {
     pub allow_reactions: bool,
     pub allow_owner_view_notes: bool,
     pub allow_cross_channel_memory_by_default: bool,
-    pub enable_ai_activation_classifier: bool,
 
     pub short_term_message_limit: usize,
     pub memory_retrieval_limit: usize,
@@ -86,7 +85,6 @@ impl Config {
                 "ALLOW_CROSS_CHANNEL_MEMORY_BY_DEFAULT",
                 false,
             ),
-            enable_ai_activation_classifier: parse_bool("ENABLE_AI_ACTIVATION_CLASSIFIER", false),
 
             short_term_message_limit: parse_num("SHORT_TERM_MESSAGE_LIMIT", 20usize).clamp(1, 100),
             memory_retrieval_limit: parse_num("MEMORY_RETRIEVAL_LIMIT", 12usize).clamp(1, 50),
@@ -153,7 +151,6 @@ impl Config {
             allow_reactions: false,
             allow_owner_view_notes: true,
             allow_cross_channel_memory_by_default: false,
-            enable_ai_activation_classifier: false,
             short_term_message_limit: 20,
             memory_retrieval_limit: 12,
             max_response_chars: 1900,
