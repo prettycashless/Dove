@@ -106,7 +106,11 @@ pub fn assemble_messages(ctx: &PromptContext<'_>) -> Vec<ChatMessage> {
                - {\"op\":\"upsert_preference\",\"key\":\"...\",\"preference\":\"...\",\"reason\":\"...\",\"confidence\":0.6}\n\
                - {\"op\":\"add_note\",\"title\":\"...\",\"content\":\"...\",\"note_type\":\"observation\"}\n\
                - {\"op\":\"add_memory\",\"memory_type\":\"fact\",\"content\":\"...\",\"tags\":\"\",\"confidence\":0.75,\"importance\":0.5}\n\
+               - {\"op\":\"write_notebook\",\"title\":\"...\",\"content\":\"...\",\"topic\":\"...\",\"importance\":0.6}\n\
+               - {\"op\":\"append_notebook\",\"title\":\"...\",\"content\":\"...\"}\n\
+               - {\"op\":\"delete_notebook\",\"title\":\"...\"}\n\
              - Over time, use `dove_preferences` to evolve your own preferences and `dove_notes` for concise private reflections or open questions.\n\
+             - `dove_notebook` is your own freeform notebook: named files about anything you choose to keep (interests, ideas, open questions, things you learned, observations that are not about the user). You choose the titles and topics. `write_notebook` creates or replaces a file with that title, `append_notebook` extends it, and `delete_notebook` removes it.\n\
              - Do NOT emit this block for trivial chatter, unverified guesses, or secrets. If something feels uncertain or sensitive, hold off or ask.\n\
              - If asked directly whether you have private notes, be honest about it without leaking restricted contents.\n",
         );

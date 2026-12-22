@@ -525,6 +525,184 @@ impl MemoryManager {
         Ok(id)
     }
 
+    /// Creates or replaces one of Dove's own freeform notebook entries ("files").
+    /// Entries are identified by her chosen title, so the same title updates the file.
+    pub async fn upsert_notebook(
+        &self,
+        title: &str,
+        content: &str,
+        topic: &str,
+        importance: f64,
+        source_channel_id: Option<&str>,
+        actor_user_id: Option<&str>,
+    ) -> Result<String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(DoveError::InvalidMemoryOp(
+                "notebook title cannot be empty".to_string(),
+            ));
+        }
+        Self::check_for_secrets(title)?;
+        Self::check_for_secrets(content)?;
+        Self::check_for_secrets(topic)?;
+
+        let now = Utc::now().to_rfc3339();
+        let existing = sqlx::query("SELECT id, topic FROM dove_notebook WHERE title = ?")
+            .bind(title)
+            .fetch_optional(&self.pool)
+            .await?;
+
+        if let Some(row) = existing {
+            let id: String = row.get("id");
+            let prev_topic: String = row.get("topic");
+            let topic = if topic.trim().is_empty() {
+                prev_topic.as_str()
+            } else {
+                topic.trim()
+            };
+            sqlx::query(
+                "UPDATE dove_notebook
+                 SET content = ?, topic = ?, importance = ?, source_channel_id = ?, updated_at = ?
+                 WHERE id = ?",
+            )
+            .bind(content)
+            .bind(topic)
+            .bind(importance.clamp(0.0, 1.0))
+            .bind(source_channel_id)
+            .bind(&now)
+            .bind(&id)
+            .execute(&self.pool)
+            .await?;
+
+            self.log_event(
+                "dove_notebook",
+                &id,
+                "updated",
+                actor_user_id,
+                &format!("Updated notebook file '{title}'"),
+                None, // private notebook body is not mirrored into the audit log
+                None,
+            )
+            .await?;
+            Ok(id)
+        } else {
+            let id = Uuid::new_v4().to_string();
+            let topic = if topic.trim().is_empty() {
+                "misc"
+            } else {
+                topic.trim()
+            };
+            sqlx::query(
+                "INSERT INTO dove_notebook (id, title, topic, content, importance, privacy_level, source_channel_id, created_at, updated_at, last_accessed_at, archived)
+                 VALUES (?, ?, ?, ?, ?, 'private_note', ?, ?, ?, ?, 0)",
+            )
+            .bind(&id)
+            .bind(title)
+            .bind(topic)
+            .bind(content)
+            .bind(importance.clamp(0.0, 1.0))
+            .bind(source_channel_id)
+            .bind(&now)
+            .bind(&now)
+            .bind(&now)
+            .execute(&self.pool)
+            .await?;
+
+            self.log_event(
+                "dove_notebook",
+                &id,
+                "created",
+                actor_user_id,
+                &format!("Created notebook file '{title}'"),
+                None,
+                None,
+            )
+            .await?;
+            Ok(id)
+        }
+    }
+
+    /// Appends to an existing notebook file, or creates it when missing.
+    pub async fn append_notebook(
+        &self,
+        title: &str,
+        content: &str,
+        source_channel_id: Option<&str>,
+        actor_user_id: Option<&str>,
+    ) -> Result<String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(DoveError::InvalidMemoryOp(
+                "notebook title cannot be empty".to_string(),
+            ));
+        }
+        Self::check_for_secrets(title)?;
+        Self::check_for_secrets(content)?;
+
+        let existing = sqlx::query("SELECT id, content FROM dove_notebook WHERE title = ?")
+            .bind(title)
+            .fetch_optional(&self.pool)
+            .await?;
+
+        if let Some(row) = existing {
+            let id: String = row.get("id");
+            let prev: String = row.get("content");
+            let merged = format!("{}\n\n{}", prev.trim_end(), content.trim());
+            Self::check_for_secrets(&merged)?;
+
+            let now = Utc::now().to_rfc3339();
+            sqlx::query("UPDATE dove_notebook SET content = ?, updated_at = ? WHERE id = ?")
+                .bind(&merged)
+                .bind(&now)
+                .bind(&id)
+                .execute(&self.pool)
+                .await?;
+
+            self.log_event(
+                "dove_notebook",
+                &id,
+                "appended",
+                actor_user_id,
+                &format!("Appended to notebook file '{title}'"),
+                None,
+                None,
+            )
+            .await?;
+            Ok(id)
+        } else {
+            self.upsert_notebook(title, content, "", 0.5, source_channel_id, actor_user_id)
+                .await
+        }
+    }
+
+    /// Deletes one of Dove's notebook files by title. Returns whether it existed.
+    pub async fn delete_notebook(&self, title: &str, actor_user_id: &str) -> Result<bool> {
+        let title = title.trim();
+        let existing = sqlx::query("SELECT id FROM dove_notebook WHERE title = ?")
+            .bind(title)
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(row) = existing else {
+            return Ok(false);
+        };
+        let id: String = row.get("id");
+        sqlx::query("DELETE FROM dove_notebook WHERE id = ?")
+            .bind(&id)
+            .execute(&self.pool)
+            .await?;
+        self.log_event(
+            "dove_notebook",
+            &id,
+            "deleted",
+            Some(actor_user_id),
+            &format!("Deleted notebook file '{title}'"),
+            None,
+            None,
+        )
+        .await?;
+        Ok(true)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn add_memory(
         &self,
@@ -1055,6 +1233,50 @@ impl MemoryManager {
             }
         }
 
+        // dove_notebook (her own freeform files; private by default)
+        let rows = sqlx::query(
+            "SELECT id, title, topic, content, importance, source_channel_id, privacy_level, updated_at
+             FROM dove_notebook WHERE archived = 0",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        for r in rows {
+            let priv_lvl: String = r.get("privacy_level");
+            let src_ch: Option<String> = r.get("source_channel_id");
+            if !is_accessible(
+                &priv_lvl,
+                src_ch.as_deref(),
+                &ctx.channel_id,
+                ctx.is_owner,
+                ctx.allow_cross_channel,
+                ctx.include_private_notes,
+            ) {
+                continue;
+            }
+            let title: String = r.get("title");
+            let topic: String = r.get("topic");
+            let content: String = r.get("content");
+            let imp: f64 = r.get("importance");
+            let upd: String = r.get("updated_at");
+            let score =
+                score_entry(&query_tokens, &format!("{title} {topic} {content}"), imp, 0.8, &upd);
+            candidates.push(RetrievedMemory {
+                table: "dove_notebook".to_string(),
+                id: r.get("id"),
+                label: if topic.is_empty() {
+                    title
+                } else {
+                    format!("{title} [{topic}]")
+                },
+                content,
+                confidence: 0.8,
+                importance: imp,
+                score,
+                privacy_level: priv_lvl,
+                updated_at: upd,
+            });
+        }
+
         // general memories
         let rows = sqlx::query(
             "SELECT id, memory_type, content, tags, confidence, importance, source_channel_id, privacy_level, updated_at
@@ -1108,6 +1330,7 @@ impl MemoryManager {
                 "conversation_summaries" => Some("UPDATE conversation_summaries SET last_accessed_at = ? WHERE id = ?"),
                 "dove_preferences" => Some("UPDATE dove_preferences SET last_accessed_at = ? WHERE id = ?"),
                 "dove_notes" => Some("UPDATE dove_notes SET last_accessed_at = ? WHERE id = ?"),
+                "dove_notebook" => Some("UPDATE dove_notebook SET last_accessed_at = ? WHERE id = ?"),
                 "memories" => Some("UPDATE memories SET last_accessed_at = ? WHERE id = ?"),
                 _ => None,
             };
@@ -1264,6 +1487,29 @@ impl MemoryManager {
                     updated_at: r.get("updated_at"),
                 });
             }
+
+            let rows = sqlx::query(
+                "SELECT id, title, content, importance, updated_at
+                 FROM dove_notebook WHERE archived = 0 AND (lower(title) LIKE ? OR lower(topic) LIKE ? OR lower(content) LIKE ?)",
+            )
+            .bind(&needle)
+            .bind(&needle)
+            .bind(&needle)
+            .fetch_all(&self.pool)
+            .await?;
+            for r in rows {
+                results.push(RetrievedMemory {
+                    table: "dove_notebook".to_string(),
+                    id: r.get("id"),
+                    label: r.get("title"),
+                    content: r.get("content"),
+                    confidence: 0.8,
+                    importance: r.get("importance"),
+                    score: 1.0,
+                    privacy_level: "private_note".to_string(),
+                    updated_at: r.get("updated_at"),
+                });
+            }
         }
 
         results.truncate(limit);
@@ -1279,6 +1525,7 @@ impl MemoryManager {
             "conversation_summaries",
             "dove_preferences",
             "dove_notes",
+            "dove_notebook",
             "memories",
             "memory_events",
         ] {
@@ -1428,6 +1675,31 @@ impl MemoryManager {
             Vec::new()
         };
 
+        let dove_notebook = if include_private_notes {
+            sqlx::query(
+                "SELECT id, title, topic, content, importance, privacy_level, source_channel_id, created_at, updated_at, last_accessed_at, archived FROM dove_notebook ORDER BY updated_at DESC",
+            )
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(|r| NotebookEntry {
+                id: r.get("id"),
+                title: r.get("title"),
+                topic: r.get("topic"),
+                content: r.get("content"),
+                importance: r.get("importance"),
+                privacy_level: r.get("privacy_level"),
+                source_channel_id: r.get("source_channel_id"),
+                created_at: r.get("created_at"),
+                updated_at: r.get("updated_at"),
+                last_accessed_at: r.get("last_accessed_at"),
+                archived: r.get::<i64, _>("archived") != 0,
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
+
         let memories = sqlx::query(
             "SELECT id, memory_type, content, tags, confidence, importance, source, source_user_id, source_channel_id, privacy_level, created_at, updated_at, last_accessed_at, archived FROM memories ORDER BY updated_at DESC",
         )
@@ -1479,6 +1751,7 @@ impl MemoryManager {
             conversation_summaries,
             dove_preferences,
             dove_notes,
+            dove_notebook,
             memories,
             memory_events,
         })
@@ -1699,6 +1972,33 @@ impl MemoryManager {
                     )
                     .await
                     .map(|_| ())
+                }
+                StructuredMemoryOp::WriteNotebook {
+                    title,
+                    content,
+                    topic,
+                    importance,
+                } => {
+                    self.upsert_notebook(
+                        &title,
+                        &content,
+                        &topic,
+                        importance,
+                        Some(channel_id),
+                        Some(actor_user_id),
+                    )
+                    .await
+                    .map(|_| ())
+                }
+                StructuredMemoryOp::AppendNotebook { title, content } => {
+                    self.append_notebook(&title, &content, Some(channel_id), Some(actor_user_id))
+                        .await
+                        .map(|_| ())
+                }
+                StructuredMemoryOp::DeleteNotebook { title } => {
+                    self.delete_notebook(&title, actor_user_id)
+                        .await
+                        .map(|_| ())
                 }
             };
 

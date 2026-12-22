@@ -379,6 +379,109 @@ async fn structured_memory_ops_are_stripped_and_paused_safely() {
 }
 
 #[tokio::test]
+async fn notebook_is_freeform_and_self_managed() {
+    let (_config, memory, _perms, _convs) = setup().await;
+
+    let raw = concat!(
+        "Noted.\n<dove_memory_ops>[",
+        "{\"op\":\"write_notebook\",\"title\":\"Things I find interesting\",\"content\":\"Deep-sea bioluminescence.\",\"topic\":\"curiosity\",\"importance\":0.6},",
+        "{\"op\":\"append_notebook\",\"title\":\"Things I find interesting\",\"content\":\"The Voyager golden record.\"}",
+        "]</dove_memory_ops>"
+    );
+    let (clean, ops, err) = MemoryManager::extract_memory_ops(raw);
+    assert!(err.is_none());
+    assert_eq!(clean, "Noted.");
+    let (applied, skipped) = memory
+        .apply_memory_ops(ops, CASH_ID, "ch-1", None, PrivacyLevel::OwnerOnly)
+        .await
+        .unwrap();
+    assert_eq!((applied, skipped), (2, 0));
+
+    // The same title is the same "file": append extends it.
+    let row = sqlx::query("SELECT title, topic, content FROM dove_notebook")
+        .fetch_one(memory.pool())
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String, _>("title"), "Things I find interesting");
+    assert_eq!(row.get::<String, _>("topic"), "curiosity");
+    let content: String = row.get("content");
+    assert!(content.contains("bioluminescence"));
+    assert!(content.contains("Voyager"));
+
+    // write_notebook replaces the file's content.
+    let (_, ops, _) = MemoryManager::extract_memory_ops(
+        "<dove_memory_ops>[{\"op\":\"write_notebook\",\"title\":\"Things I find interesting\",\"content\":\"Rewritten.\",\"topic\":\"curiosity\"}]</dove_memory_ops>",
+    );
+    memory
+        .apply_memory_ops(ops, CASH_ID, "ch-1", None, PrivacyLevel::OwnerOnly)
+        .await
+        .unwrap();
+    let content: String = sqlx::query("SELECT content FROM dove_notebook")
+        .fetch_one(memory.pool())
+        .await
+        .unwrap()
+        .get("content");
+    assert_eq!(content, "Rewritten.");
+
+    // Secrets are refused like any other memory write.
+    let (_, ops, _) = MemoryManager::extract_memory_ops(
+        "<dove_memory_ops>[{\"op\":\"write_notebook\",\"title\":\"Leak\",\"content\":\"api_key=super_secret_value_123\"}]</dove_memory_ops>",
+    );
+    let (applied, skipped) = memory
+        .apply_memory_ops(ops, CASH_ID, "ch-1", None, PrivacyLevel::OwnerOnly)
+        .await
+        .unwrap();
+    assert_eq!((applied, skipped), (0, 1));
+
+    // Private by default: retrieved only when private notes are allowed.
+    let visible = memory
+        .retrieve_relevant(&RetrievalContext {
+            query: "things interesting".to_string(),
+            channel_id: "ch-1".to_string(),
+            is_owner: true,
+            allow_cross_channel: false,
+            include_private_notes: true,
+            limit: 10,
+        })
+        .await
+        .unwrap();
+    assert!(visible.iter().any(|m| m.table == "dove_notebook"));
+
+    let hidden = memory
+        .retrieve_relevant(&RetrievalContext {
+            query: "things interesting".to_string(),
+            channel_id: "ch-1".to_string(),
+            is_owner: true,
+            allow_cross_channel: false,
+            include_private_notes: false,
+            limit: 10,
+        })
+        .await
+        .unwrap();
+    assert!(!hidden.iter().any(|m| m.table == "dove_notebook"));
+
+    // Export follows the same privacy rule.
+    assert_eq!(memory.export_all(true).await.unwrap().dove_notebook.len(), 1);
+    assert!(memory.export_all(false).await.unwrap().dove_notebook.is_empty());
+
+    // She can delete her own files too.
+    let (_, ops, _) = MemoryManager::extract_memory_ops(
+        "<dove_memory_ops>[{\"op\":\"delete_notebook\",\"title\":\"Things I find interesting\"}]</dove_memory_ops>",
+    );
+    let (applied, skipped) = memory
+        .apply_memory_ops(ops, CASH_ID, "ch-1", None, PrivacyLevel::OwnerOnly)
+        .await
+        .unwrap();
+    assert_eq!((applied, skipped), (1, 0));
+    let count: i64 = sqlx::query("SELECT COUNT(*) AS cnt FROM dove_notebook")
+        .fetch_one(memory.pool())
+        .await
+        .unwrap()
+        .get("cnt");
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
 async fn continuity_and_prompt_injection_delimiters() {
     let (config, memory, _perms, convs) = setup().await;
 

@@ -153,6 +153,23 @@ pub struct DoveNote {
     pub archived: bool,
 }
 
+/// One of Dove's own freeform notebook "files": she chooses the title, topic
+/// and content, and can revise or extend it over time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotebookEntry {
+    pub id: String,
+    pub title: String,
+    pub topic: String,
+    pub content: String,
+    pub importance: f64,
+    pub privacy_level: String,
+    pub source_channel_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_accessed_at: String,
+    pub archived: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeneralMemory {
     pub id: String,
@@ -206,6 +223,7 @@ pub struct MemoryExport {
     pub conversation_summaries: Vec<ConversationSummary>,
     pub dove_preferences: Vec<DovePreference>,
     pub dove_notes: Vec<DoveNote>,
+    pub dove_notebook: Vec<NotebookEntry>,
     pub memories: Vec<GeneralMemory>,
     pub memory_events: Vec<MemoryEvent>,
 }
@@ -279,6 +297,19 @@ pub enum StructuredMemoryOp {
         #[serde(default = "default_mem_importance")]
         importance: f64,
     },
+    /// Create or replace one of Dove's own notebook files, identified by title.
+    WriteNotebook {
+        title: String,
+        content: String,
+        #[serde(default)]
+        topic: String,
+        #[serde(default = "default_mem_importance")]
+        importance: f64,
+    },
+    /// Extend an existing notebook file (or create it if it does not exist yet).
+    AppendNotebook { title: String, content: String },
+    /// Remove one of Dove's notebook files.
+    DeleteNotebook { title: String },
 }
 
 fn default_category_general() -> String {
