@@ -22,7 +22,7 @@
 - **Relevance & privacy-aware retrieval:** scores memories by relevance, recency, importance, and confidence while isolating private-channel memories and private notes.
 - **Hybrid activation & deactivation:** distinguishes directly addressing Dove (`"Hey Dove"`, `"What do you think, Dove?"`, `"Let me introduce you to Dove."`, direct replies, `@mentions`) from mentioning her as a topic (`"I built a bot called Dove"`). Supports contextual stopping phrases (`"Enough."`, `"See you later."`, `"That was all."`) while ignoring quoted or meta-discussion.
 - **Owner-only by default:** responds only to Cash (`OWNER_DISCORD_ID`) until Cash explicitly grants access to other users (`maker`, `trusted`, `regular`) and configures channel modes (`owner_only`, `allowed_users`, `disabled`).
-- **Safe development mode (`DEV_MODE=true` or `--dev`):** test activation, permissions, SQLite memory, and commands locally without connecting to Discord.
+- **Safe development mode (`DEV_MODE=true` or `--dev`):** test activation, permissions, SQLite memory, and AI replies locally without connecting to Discord.
 
 ---
 
@@ -49,7 +49,6 @@ cp .env.example .env
 | `MEMORY_RETRIEVAL_LIMIT` | Optional | Max long-term memories injected per request (default: `12`) |
 | `CONVERSATION_INACTIVITY_TIMEOUT_SECONDS` | Optional | Auto-deactivation timeout (default: `900`) |
 | `MESSAGE_RETENTION_DAYS` | Optional | Short-term message retention window (default: `30`) |
-| `COMMAND_PREFIX` | Optional | Management command prefix (default: `!dove`) |
 
 ### Example Free / OpenAI-Compatible Provider Setup
 
@@ -94,30 +93,13 @@ cargo test
 
 ---
 
-## 4. Owner Management Commands
+## 4. Interaction Model
 
-Default prefix is `!dove`:
-
-- `!dove help`
-- `!dove status`
-- `!dove memory view`
-- `!dove memory search <query>`
-- `!dove memory add <table> <content>`
-- `!dove memory correct <table> <id> <new content>`
-- `!dove memory delete <table> <id>`
-- `!dove memory clear <table>` *(owner only)*
-- `!dove memory export` *(owner only — exports JSON attachment)*
-- `!dove memory pause` / `!dove memory resume`
-- `!dove notes` *(owner only, controlled by `ALLOW_OWNER_VIEW_NOTES`)*
-- `!dove perm list` / `!dove perm set <user_id> <maker|trusted|regular|unapproved>` / `!dove perm revoke <user_id>` *(owner only)*
-- `!dove channel mode <owner_only|allowed_users|disabled>` *(owner only)*
-- `!dove channel private <true|false>` *(owner only)*
-- `!dove channel cross_memory <true|false>` *(owner only)*
+There is no command interface. Dove is a conversational AI companion: everything is handled through natural conversation, and she manages her own persistent memory during it (see `src/prompt.rs` for the memory protocol).
 
 ---
 
 ## 5. Backup & Restore
 
-- **JSON export:** run `!dove memory export` in Discord (owner only) to download a complete snapshot (`dove_memory_export.json`).
 - **SQLite file backup:** stop the bot and copy `data/dove.db` to a safe location. Restore by copying the backup back to `data/dove.db` before restarting.
 - **Future PostgreSQL migration:** the schema in `migrations/0001_initial_schema.sql` uses standard SQL and ISO-8601 UTC timestamps for straightforward migration to PostgreSQL.

@@ -1,6 +1,5 @@
 use crate::activation::{classify_activation, ActivationDecision, ActivationInput};
 use crate::ai::AiProvider;
-use crate::commands::handle_command;
 use crate::config::Config;
 use crate::conversation::ConversationManager;
 use crate::error::redact_secrets;
@@ -9,7 +8,7 @@ use crate::memory::MemoryManager;
 use crate::permissions::PermissionManager;
 use crate::prompt::{assemble_messages, PromptContext};
 use serenity::all::{
-    ChannelId, Context, CreateAttachment, CreateMessage, EventHandler, Message, Ready,
+    ChannelId, Context, CreateMessage, EventHandler, Message, Ready,
 };
 use serenity::async_trait;
 use std::sync::Arc;
@@ -55,37 +54,7 @@ impl EventHandler for DoveHandler {
         let guild_id = msg.guild_id.map(|g| g.to_string());
         let is_dm = msg.guild_id.is_none();
 
-        // 1. Owner/maker management commands
-        if msg.content.trim().starts_with(self.config.command_prefix.trim()) {
-            match handle_command(
-                &msg.content,
-                &user_id,
-                &channel_id,
-                guild_id.as_deref(),
-                &self.config,
-                &self.memory,
-                &self.permissions,
-            )
-            .await
-            {
-                Ok(Some(resp)) => {
-                    send_response(&ctx, msg.channel_id, &resp.text, resp.attachment, self.config.max_response_chars).await;
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    warn!("Command error from {}: {}", user_id, redact_secrets(&e.to_string(), &self.config.secret_values()));
-                    // Stay silent to unapproved users trying to probe commands.
-                    if let Ok(lvl) = self.permissions.get_level(&user_id).await {
-                        if lvl.can_converse() {
-                            send_response(&ctx, msg.channel_id, e.user_facing_message(), None, self.config.max_response_chars).await;
-                        }
-                    }
-                }
-            }
-            return;
-        }
-
-        // 2. Permission check (default: respond ONLY to Cash / OWNER_DISCORD_ID)
+        // Permission check (default: respond ONLY to Cash / OWNER_DISCORD_ID)
         let allowed = match self.permissions.can_user_converse(&user_id, &channel_id).await {
             Ok(a) => a,
             Err(e) => {
@@ -123,7 +92,7 @@ impl EventHandler for DoveHandler {
             }
         };
 
-        // 3. Hybrid activation / deactivation decision
+        // Hybrid activation / deactivation decision
         let decision = classify_activation(&ActivationInput {
             content: &msg.content,
             bot_name: &self.config.bot_name,
@@ -172,7 +141,7 @@ impl EventHandler for DoveHandler {
                         .unwrap_or_else(|_| "Alright, I'll step back for now.".to_string());
 
                     if let Some(sent_id) =
-                        send_response(&ctx, msg.channel_id, &farewell, None, self.config.max_response_chars).await
+                        send_response(&ctx, msg.channel_id, &farewell, self.config.max_response_chars).await
                     {
                         let _ = self
                             .conversations
@@ -222,7 +191,7 @@ impl EventHandler for DoveHandler {
             None
         };
 
-        // 4. Generate AI reply + apply validated memory ops
+        // Generate AI reply + apply validated memory ops
         let reply = match self
             .generate_reply(
                 &user_id,
@@ -248,7 +217,7 @@ impl EventHandler for DoveHandler {
         };
 
         if let Some(sent_id) =
-            send_response(&ctx, msg.channel_id, &reply, None, self.config.max_response_chars).await
+            send_response(&ctx, msg.channel_id, &reply, self.config.max_response_chars).await
         {
             let _ = self
                 .conversations
@@ -353,18 +322,12 @@ async fn send_response(
     ctx: &Context,
     channel_id: ChannelId,
     text: &str,
-    attachment: Option<(String, Vec<u8>)>,
     max_chars: usize,
 ) -> Option<String> {
     let chunks = chunk_message(text, max_chars);
     let mut last_id = None;
-    for (idx, chunk) in chunks.iter().enumerate() {
-        let mut msg_builder = CreateMessage::new().content(chunk);
-        if idx == 0 {
-            if let Some((ref name, ref bytes)) = attachment {
-                msg_builder = msg_builder.add_file(CreateAttachment::bytes(bytes.clone(), name.clone()));
-            }
-        }
+    for chunk in chunks.iter() {
+        let msg_builder = CreateMessage::new().content(chunk);
         match channel_id.send_message(&ctx.http, msg_builder).await {
             Ok(sent) => last_id = Some(sent.id.to_string()),
             Err(e) => {

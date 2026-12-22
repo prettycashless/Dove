@@ -1,7 +1,6 @@
 use dove::activation::{classify_activation, ActivationDecision, ActivationInput};
 use dove::ai::openai_compat::OpenAiCompatClient;
 use dove::ai::AiProvider;
-use dove::commands::handle_command;
 use dove::config::Config;
 use dove::conversation::ConversationManager;
 use dove::db::init_pool;
@@ -90,7 +89,7 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Safe local development mode: test activation, permissions, SQLite memory, commands,
+/// Safe local development mode: test activation, permissions, SQLite memory,
 /// and (when API/AI_BASE_URL/AI_MODEL are set) live AI replies without connecting to Discord.
 async fn run_dev_mode(
     config: Arc<Config>,
@@ -112,8 +111,7 @@ async fn run_dev_mode(
         config.bot_name, config.bot_official_name, config.creator_name, owner_id
     );
     println!(
-        "Commands: `{} help` | AI configured: {} | Type `/quit` to exit.",
-        config.command_prefix,
+        "AI configured: {} | Type `/quit` to exit.",
         ai.is_some()
     );
 
@@ -132,25 +130,6 @@ async fn run_dev_mode(
             break;
         }
         if input.is_empty() {
-            continue;
-        }
-
-        if input.starts_with(config.command_prefix.trim()) {
-            match handle_command(
-                input,
-                &owner_id,
-                channel_id,
-                None,
-                &config,
-                &memory,
-                &permissions,
-            )
-            .await
-            {
-                Ok(Some(resp)) => println!("{}", resp.text),
-                Ok(None) => {}
-                Err(e) => println!("Error: {}", e.user_facing_message()),
-            }
             continue;
         }
 

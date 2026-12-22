@@ -37,7 +37,6 @@ pub struct Config {
     pub max_response_chars: usize,
     pub conversation_inactivity_timeout_seconds: i64,
     pub message_retention_days: i64,
-    pub command_prefix: String,
 }
 
 impl Config {
@@ -98,7 +97,6 @@ impl Config {
             )
             .max(30),
             message_retention_days: parse_num("MESSAGE_RETENTION_DAYS", 30i64).max(1),
-            command_prefix: read_non_empty("COMMAND_PREFIX").unwrap_or_else(|| "!dove".to_string()),
         };
 
         config.validate()?;
@@ -161,7 +159,6 @@ impl Config {
             max_response_chars: 1900,
             conversation_inactivity_timeout_seconds: 900,
             message_retention_days: 30,
-            command_prefix: "!dove".to_string(),
         }
     }
 }

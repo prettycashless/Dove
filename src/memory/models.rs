@@ -53,21 +53,6 @@ impl MemoryTable {
             MemoryTable::Memories => "memories",
         }
     }
-
-    pub fn from_str_lossy(s: &str) -> Option<Self> {
-        match s.trim().to_lowercase().as_str() {
-            "user_profile" | "profile" => Some(MemoryTable::UserProfile),
-            "relationship_memory" | "relationship" => Some(MemoryTable::RelationshipMemory),
-            "projects" | "project" => Some(MemoryTable::Projects),
-            "conversation_summaries" | "summaries" | "summary" => {
-                Some(MemoryTable::ConversationSummaries)
-            }
-            "dove_preferences" | "preferences" | "preference" => Some(MemoryTable::DovePreferences),
-            "dove_notes" | "notes" | "note" => Some(MemoryTable::DoveNotes),
-            "memories" | "memory" | "general" => Some(MemoryTable::Memories),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

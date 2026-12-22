@@ -37,14 +37,6 @@ impl PermissionLevel {
     pub fn can_converse(&self) -> bool {
         *self >= PermissionLevel::Regular
     }
-
-    pub fn can_manage_memory(&self) -> bool {
-        *self >= PermissionLevel::Maker
-    }
-
-    pub fn can_manage_config(&self) -> bool {
-        *self == PermissionLevel::Owner
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
