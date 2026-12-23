@@ -525,6 +525,7 @@ async fn dove_curates_her_own_memories_by_short_id() {
         retrieved_memories: &retrieved,
         recent_messages: &[],
         current_user_message: "what do I like to drink?",
+        server_emojis: &[],
     });
     assert!(prompt[0].content.contains(&format!("id={prefix}")));
 
@@ -632,6 +633,7 @@ async fn continuity_and_prompt_injection_delimiters() {
         retrieved_memories: &retrieved,
         recent_messages: &recent,
         current_user_message: "What are we working on?",
+        server_emojis: &[],
     });
 
     let sys = &prompt[0].content;
@@ -640,4 +642,69 @@ async fn continuity_and_prompt_injection_delimiters() {
     // Closing tag from memory data was neutralized
     assert!(sys.contains("[/memory_data]"));
     assert_eq!(sys.matches("</memory_data>").count(), 1);
+}
+
+#[test]
+fn server_emoji_tags_roundtrip_through_names() {
+    use dove::emoji::{expand_names, humanize_tags, ServerEmoji};
+
+    let emojis = vec![
+        ServerEmoji {
+            name: "wave".to_string(),
+            id: "123456789012345678".to_string(),
+            animated: false,
+        },
+        ServerEmoji {
+            name: "dance".to_string(),
+            id: "987654321098765432".to_string(),
+            animated: true,
+        },
+    ];
+
+    // Seeing: raw Discord tags become readable names.
+    assert_eq!(
+        humanize_tags("hey <:wave:123456789012345678> <a:dance:987654321098765432>"),
+        "hey :wave: :dance:"
+    );
+
+    // Using: names she writes become real tags again; unknown names stay text.
+    assert_eq!(
+        expand_names("hi :wave: and :dance: plus :unknown:", &emojis),
+        "hi <:wave:123456789012345678> and <a:dance:987654321098765432> plus :unknown:"
+    );
+    assert_eq!(expand_names("nothing to expand", &emojis), "nothing to expand");
+    assert_eq!(expand_names("at 10:30", &emojis), "at 10:30");
+}
+
+#[test]
+fn prompt_lists_server_emojis_and_humanizes_tags() {
+    use dove::emoji::ServerEmoji;
+
+    let config = Config::for_tests("sqlite::memory:");
+    let emojis = vec![ServerEmoji {
+        name: "wave".to_string(),
+        id: "123456789012345678".to_string(),
+        animated: false,
+    }];
+    let prompt = assemble_messages(&PromptContext {
+        config: &config,
+        user_id: CASH_ID,
+        user_name: "Cash",
+        user_level: PermissionLevel::Owner,
+        channel_id: "ch-1",
+        is_dm: false,
+        is_private_channel: false,
+        memory_paused: false,
+        retrieved_memories: &[],
+        recent_messages: &[],
+        current_user_message: "hi <:wave:123456789012345678>",
+        server_emojis: &emojis,
+    });
+
+    let system = &prompt[0].content;
+    assert!(system.contains("Server emojis"));
+    assert!(system.contains(":wave:"));
+    // The user's raw emoji tag is shown to her as a readable name.
+    let last = prompt.last().unwrap();
+    assert_eq!(last.content, "Cash: hi :wave:");
 }

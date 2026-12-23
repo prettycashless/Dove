@@ -4,6 +4,7 @@ pub mod config;
 pub mod conversation;
 pub mod db;
 pub mod discord;
+pub mod emoji;
 pub mod error;
 pub mod memory;
 pub mod permissions;

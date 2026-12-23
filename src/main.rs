@@ -202,6 +202,7 @@ async fn run_dev_mode(
                     retrieved_memories: &retrieved,
                     recent_messages: &recent,
                     current_user_message: input,
+                    server_emojis: &[],
                 });
 
                 match client.complete(&prompt).await {

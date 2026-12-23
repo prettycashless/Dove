@@ -2,13 +2,14 @@ use crate::activation::{classify_activation_with_ai, ActivationDecision, Activat
 use crate::ai::AiProvider;
 use crate::config::Config;
 use crate::conversation::ConversationManager;
+use crate::emoji::{expand_names, ServerEmoji};
 use crate::error::redact_secrets;
 use crate::memory::models::{PrivacyLevel, RetrievalContext};
 use crate::memory::MemoryManager;
 use crate::permissions::PermissionManager;
 use crate::prompt::{assemble_messages, PromptContext};
 use serenity::all::{
-    ChannelId, Context, CreateMessage, EventHandler, Message, Ready,
+    ChannelId, Context, CreateMessage, EventHandler, GuildId, Message, Ready,
 };
 use serenity::async_trait;
 use std::sync::Arc;
@@ -53,6 +54,7 @@ impl EventHandler for DoveHandler {
         let channel_id = msg.channel_id.to_string();
         let guild_id = msg.guild_id.map(|g| g.to_string());
         let is_dm = msg.guild_id.is_none();
+        let server_emojis = server_emoji_catalog(&ctx, msg.guild_id);
 
         // Permission check (default: respond ONLY to Cash / OWNER_DISCORD_ID)
         let allowed = match self.permissions.can_user_converse(&user_id, &channel_id).await {
@@ -145,9 +147,11 @@ impl EventHandler for DoveHandler {
                             ch_setting.is_private,
                             ch_setting.allow_cross_channel_memory,
                             &msg.content,
+                            &server_emojis,
                         )
                         .await
                         .unwrap_or_else(|_| "Alright, I'll step back for now.".to_string());
+                    let farewell = expand_names(&farewell, &server_emojis);
 
                     if let Some(sent_id) =
                         send_response(&ctx, msg.channel_id, &farewell, self.config.max_response_chars).await
@@ -212,6 +216,7 @@ impl EventHandler for DoveHandler {
                 ch_setting.is_private,
                 ch_setting.allow_cross_channel_memory,
                 &msg.content,
+                &server_emojis,
             )
             .await
         {
@@ -224,6 +229,7 @@ impl EventHandler for DoveHandler {
                 e.user_facing_message().to_string()
             }
         };
+        let reply = expand_names(&reply, &server_emojis);
 
         if let Some(sent_id) =
             send_response(&ctx, msg.channel_id, &reply, self.config.max_response_chars).await
@@ -262,6 +268,7 @@ impl DoveHandler {
         is_private_channel: bool,
         allow_cross_channel: bool,
         current_message: &str,
+        server_emojis: &[ServerEmoji],
     ) -> crate::error::Result<String> {
         let memory_paused = self.memory.is_paused().await?;
         let is_owner = self.permissions.is_owner(user_id);
@@ -295,6 +302,7 @@ impl DoveHandler {
             retrieved_memories: &retrieved,
             recent_messages: &recent,
             current_user_message: current_message,
+            server_emojis,
         });
 
         let raw_reply = self.ai.complete(&prompt_messages).await?;
@@ -346,6 +354,28 @@ async fn send_response(
         }
     }
     last_id
+}
+
+/// Collects the current guild's custom emojis, sorted for stable prompts.
+fn server_emoji_catalog(ctx: &Context, guild_id: Option<GuildId>) -> Vec<ServerEmoji> {
+    let Some(guild_id) = guild_id else {
+        return Vec::new();
+    };
+    let Some(guild) = ctx.cache.guild(guild_id) else {
+        return Vec::new();
+    };
+    let mut emojis: Vec<ServerEmoji> = guild
+        .emojis
+        .values()
+        .filter(|e| e.available)
+        .map(|e| ServerEmoji {
+            name: e.name.clone(),
+            id: e.id.to_string(),
+            animated: e.animated,
+        })
+        .collect();
+    emojis.sort_by(|a, b| a.name.cmp(&b.name));
+    emojis
 }
 
 fn chunk_message(text: &str, max_chars: usize) -> Vec<String> {

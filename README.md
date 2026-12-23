@@ -20,6 +20,7 @@
   - `memory_events` (audit history)
 - **Self-managed memory safeguards:** refuses to store passwords, API keys, Discord tokens, or private keys; supports pausing/resuming memory creation.
 - **Self-managed freeform notebook:** Dove keeps her own named memory files (`dove_notebook`) about anything she chooses, organized under her own topic labels and revised or extended over time.
+- **Server emoji awareness:** she sees the server's custom emojis as readable `:name:` tokens and can use them in replies, which the bot expands back into real Discord emoji.
 - **Relevance & privacy-aware retrieval:** scores memories by relevance, recency, importance, and confidence while isolating private-channel memories and private notes.
 - **Model-driven activation & deactivation:** the AI itself judges from context whether a message is addressed to Dove, continues an active conversation, or is merely a third-person mention (`"I built a bot called Dove"`), and whether the user is wrapping up (`"See you later."`) versus quoting or discussing such a phrase. No keyword lists decide this. Direct `@mentions`, replies and DMs in an inactive channel skip the extra model call; if the model is unavailable, a structural fallback (mentions/replies/DMs/active channel) keeps her responsive.
 - **Owner-only by default:** responds only to Cash (`OWNER_DISCORD_ID`) until Cash explicitly grants access to other users (`maker`, `trusted`, `regular`) and configures channel modes (`owner_only`, `allowed_users`, `disabled`).
