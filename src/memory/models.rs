@@ -53,6 +53,22 @@ impl MemoryTable {
             MemoryTable::Memories => "memories",
         }
     }
+
+    /// Parses a table name (or common alias) as used by self-managed memory ops.
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "user_profile" | "profile" => Some(MemoryTable::UserProfile),
+            "relationship_memory" | "relationship" => Some(MemoryTable::RelationshipMemory),
+            "projects" | "project" => Some(MemoryTable::Projects),
+            "conversation_summaries" | "summaries" | "summary" => {
+                Some(MemoryTable::ConversationSummaries)
+            }
+            "dove_preferences" | "preferences" | "preference" => Some(MemoryTable::DovePreferences),
+            "dove_notes" | "notes" | "note" => Some(MemoryTable::DoveNotes),
+            "memories" | "memory" | "general" => Some(MemoryTable::Memories),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -310,6 +326,15 @@ pub enum StructuredMemoryOp {
     AppendNotebook { title: String, content: String },
     /// Remove one of Dove's notebook files.
     DeleteNotebook { title: String },
+    /// Fix the primary text of an existing memory record. `id` may be a full
+    /// UUID or a unique short prefix as shown in the prompt.
+    CorrectMemory {
+        table: String,
+        id: String,
+        new_content: String,
+    },
+    /// Permanently remove an existing memory record (same id rules as above).
+    DeleteMemory { table: String, id: String },
 }
 
 fn default_category_general() -> String {

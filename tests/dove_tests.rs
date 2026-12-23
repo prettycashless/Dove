@@ -482,6 +482,100 @@ async fn notebook_is_freeform_and_self_managed() {
 }
 
 #[tokio::test]
+async fn dove_curates_her_own_memories_by_short_id() {
+    let (config, memory, _perms, _convs) = setup().await;
+
+    let id = memory
+        .upsert_user_profile(
+            CASH_ID,
+            "favorite_drink",
+            "coffee",
+            "preference",
+            0.9,
+            "test",
+            Some("ch-1"),
+            PrivacyLevel::OwnerOnly,
+            Some(CASH_ID),
+        )
+        .await
+        .unwrap();
+    let prefix: String = id.chars().take(8).collect();
+
+    // The short id is shown to her in the prompt's memory data.
+    let retrieved = memory
+        .retrieve_relevant(&RetrievalContext {
+            query: "favorite drink coffee".to_string(),
+            channel_id: "ch-1".to_string(),
+            is_owner: true,
+            allow_cross_channel: false,
+            include_private_notes: false,
+            limit: 5,
+        })
+        .await
+        .unwrap();
+    let prompt = assemble_messages(&PromptContext {
+        config: &config,
+        user_id: CASH_ID,
+        user_name: "Cash",
+        user_level: PermissionLevel::Owner,
+        channel_id: "ch-1",
+        is_dm: false,
+        is_private_channel: false,
+        memory_paused: false,
+        retrieved_memories: &retrieved,
+        recent_messages: &[],
+        current_user_message: "what do I like to drink?",
+    });
+    assert!(prompt[0].content.contains(&format!("id={prefix}")));
+
+    // She can correct a record using the short id.
+    let raw = format!(
+        "<dove_memory_ops>[{{\"op\":\"correct_memory\",\"table\":\"user_profile\",\"id\":\"{prefix}\",\"new_content\":\"iced tea\"}}]</dove_memory_ops>"
+    );
+    let (_, ops, err) = MemoryManager::extract_memory_ops(&raw);
+    assert!(err.is_none());
+    let (applied, skipped) = memory
+        .apply_memory_ops(ops, CASH_ID, "ch-1", None, PrivacyLevel::OwnerOnly)
+        .await
+        .unwrap();
+    assert_eq!((applied, skipped), (1, 0));
+    let value: String = sqlx::query("SELECT value FROM user_profile WHERE id = ?")
+        .bind(&id)
+        .fetch_one(memory.pool())
+        .await
+        .unwrap()
+        .get("value");
+    assert_eq!(value, "iced tea");
+
+    // Unknown ids are skipped, not fatal.
+    let (_, ops, _) = MemoryManager::extract_memory_ops(
+        "<dove_memory_ops>[{\"op\":\"delete_memory\",\"table\":\"user_profile\",\"id\":\"deadbeef\"}]</dove_memory_ops>",
+    );
+    let (applied, skipped) = memory
+        .apply_memory_ops(ops, CASH_ID, "ch-1", None, PrivacyLevel::OwnerOnly)
+        .await
+        .unwrap();
+    assert_eq!((applied, skipped), (0, 1));
+
+    // And she can delete the record the same way.
+    let raw = format!(
+        "<dove_memory_ops>[{{\"op\":\"delete_memory\",\"table\":\"user_profile\",\"id\":\"{prefix}\"}}]</dove_memory_ops>"
+    );
+    let (_, ops, _) = MemoryManager::extract_memory_ops(&raw);
+    let (applied, skipped) = memory
+        .apply_memory_ops(ops, CASH_ID, "ch-1", None, PrivacyLevel::OwnerOnly)
+        .await
+        .unwrap();
+    assert_eq!((applied, skipped), (1, 0));
+    let count: i64 = sqlx::query("SELECT COUNT(*) AS cnt FROM user_profile")
+        .fetch_one(memory.pool())
+        .await
+        .unwrap()
+        .get("cnt");
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
 async fn continuity_and_prompt_injection_delimiters() {
     let (config, memory, _perms, convs) = setup().await;
 

@@ -755,6 +755,34 @@ impl MemoryManager {
         Ok(id)
     }
 
+    /// Resolves a full record id or a unique short prefix within one memory table.
+    /// Returns Ok(None) when nothing matches.
+    pub async fn resolve_memory_id(
+        &self,
+        table: MemoryTable,
+        id_or_prefix: &str,
+    ) -> Result<Option<String>> {
+        let prefix = id_or_prefix
+            .trim()
+            .trim_matches(|c| c == '`' || c == '"' || c == '\'');
+        if prefix.chars().count() < 4 {
+            return Err(DoveError::InvalidMemoryOp(
+                "memory id must be a full id or at least 4 characters of its prefix".to_string(),
+            ));
+        }
+        let sql = format!("SELECT id FROM {} WHERE id LIKE ? LIMIT 2", table.as_str());
+        let needle = format!("{prefix}%");
+        let rows = sqlx::query(&sql).bind(&needle).fetch_all(&self.pool).await?;
+        match rows.len() {
+            0 => Ok(None),
+            1 => Ok(Some(rows[0].get("id"))),
+            _ => Err(DoveError::InvalidMemoryOp(format!(
+                "id prefix '{prefix}' is ambiguous in {}",
+                table.as_str()
+            ))),
+        }
+    }
+
     /// Corrects the primary text content of an existing memory record and records an audit event.
     pub async fn correct_memory(
         &self,
@@ -1999,6 +2027,38 @@ impl MemoryManager {
                     self.delete_notebook(&title, actor_user_id)
                         .await
                         .map(|_| ())
+                }
+                StructuredMemoryOp::CorrectMemory {
+                    table,
+                    id,
+                    new_content,
+                } => match MemoryTable::from_str_lossy(&table) {
+                    Some(t) => match self.resolve_memory_id(t, &id).await {
+                        Ok(Some(full_id)) => {
+                            self.correct_memory(t, &full_id, &new_content, actor_user_id)
+                                .await
+                        }
+                        Ok(None) => Err(DoveError::NotFound(format!("{table}/{id}"))),
+                        Err(e) => Err(e),
+                    },
+                    None => Err(DoveError::InvalidMemoryOp(format!(
+                        "Unknown memory table '{table}'"
+                    ))),
+                },
+                StructuredMemoryOp::DeleteMemory { table, id } => {
+                    match MemoryTable::from_str_lossy(&table) {
+                        Some(t) => match self.resolve_memory_id(t, &id).await {
+                            Ok(Some(full_id)) => self
+                                .delete_memory(t, &full_id, actor_user_id)
+                                .await
+                                .map(|_| ()),
+                            Ok(None) => Err(DoveError::NotFound(format!("{table}/{id}"))),
+                            Err(e) => Err(e),
+                        },
+                        None => Err(DoveError::InvalidMemoryOp(format!(
+                            "Unknown memory table '{table}'"
+                        ))),
+                    }
                 }
             };
 
